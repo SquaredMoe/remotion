@@ -49,6 +49,7 @@ import {
 import {TimelineKeyframedValue} from './TimelineKeyframedValue';
 import {TimelineLayerEyeSpacer} from './TimelineLayerEye';
 import {TimelineRowChrome} from './TimelineRowChrome';
+import {TimelineRowLayoutContext} from './TimelineRowLayoutContext';
 import {
 	TimelineFieldValue,
 	TimelineNonEditableStatus,
@@ -63,6 +64,10 @@ import {useClampSequenceTimingValue} from './use-clamp-sequence-timing-value';
 import {usePlaybackRatePreview} from './use-playback-rate-preview';
 import {useSequencePropPreview} from './use-sequence-prop-preview';
 import {useTimelinePropertySource} from './use-timeline-property-source';
+import {
+	getStudioSequencePropStatus,
+	type VolumeKeyframeRanges,
+} from './volume-callback-keyframes';
 
 const fieldRowBase: React.CSSProperties = {};
 
@@ -681,6 +686,7 @@ const TimelineComputedSequencePropValue: React.FC<{
 };
 
 export const TimelineSequencePropItem: React.FC<{
+	readonly volumeKeyframeRanges: VolumeKeyframeRanges | null;
 	readonly field: SchemaFieldInfo;
 	readonly validatedLocation: CodePosition;
 	readonly rowDepth: number;
@@ -692,6 +698,7 @@ export const TimelineSequencePropItem: React.FC<{
 	readonly keyframeControlsMode: TimelineKeyframeControlsMode;
 	readonly runtimeValueStore: RuntimeValueStore | null;
 }> = ({
+	volumeKeyframeRanges,
 	field,
 	validatedLocation,
 	rowDepth,
@@ -723,18 +730,24 @@ export const TimelineSequencePropItem: React.FC<{
 			previewServerConnected: previewServerState.type === 'connected',
 			property: field.key,
 		});
+	const {selectable: rowsSelectable} = useContext(TimelineRowLayoutContext);
 	const selection = useTimelineRowSelection(
-		nodePathInfo,
+		rowsSelectable ? nodePathInfo : null,
 		keyframeControlsMode === 'timeline' &&
 			field.typeName === 'transition-easing',
 	);
 	const containsSelection = useTimelineRowContainsSelection(nodePathInfo);
 	const transform3DMode = useContext(Transform3DModeContext);
-	const propStatusesForOverride = Internals.getPropStatusesCtx(
-		visualModePropStatuses,
-		nodePath,
+	const propStatus = useMemo(
+		() =>
+			getStudioSequencePropStatus(
+				visualModePropStatuses,
+				nodePath,
+				field.key,
+				volumeKeyframeRanges,
+			),
+		[visualModePropStatuses, nodePath, field.key, volumeKeyframeRanges],
 	);
-	const propStatus = propStatusesForOverride?.[field.key] ?? null;
 
 	const dragOverrideValue = useMemo(() => {
 		return (getDragOverrides(nodePath) ?? {})[field.key];
