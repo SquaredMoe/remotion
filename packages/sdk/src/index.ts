@@ -15,6 +15,7 @@ export type {
 	EditorControllerConnection,
 	EditorControllerPort,
 } from './connect-editor-controller';
+export {remapEditorSelection} from './sequence-node-path-remapping';
 export type {EditorSequenceNodePathRemapping} from './sequence-node-path-remapping';
 export {
 	createEditorHoverController,
@@ -28,6 +29,7 @@ export type {
 } from './hover';
 export {getEditorMarkers} from './markers';
 export type {EditorMarker} from './markers';
+export {findEditorLayers} from './find-layers';
 export {
 	getEditorSequenceNodePathInfo,
 	getEditorSequenceSourceLocation,
@@ -55,6 +57,9 @@ export {
 } from './sequence-reorder';
 export {getEditorSequenceActions} from './sequence-actions';
 export type {EditorSequenceActions} from './sequence-actions';
+export {getEditorSequenceSplit} from './sequence-split';
+export type {EditorSequenceSplit} from './sequence-split';
+export type {EditorSequenceSplitReason} from './sequence-actions';
 export {areEditorSequenceNodesJsxSiblings} from './sequence-jsx-siblings';
 export {getEditorSequenceTimingLimits} from './sequence-timing-limits';
 export type {EditorSequenceTimingLimits} from './sequence-timing-limits';

@@ -54,9 +54,21 @@ export const TableOfContents: React.FC = () => {
 					<strong>getEditorSelectionItemKey()</strong>
 					<div>Compare selection items by identity</div>
 				</TOCItem>
+				<TOCItem link="/docs/sdk/find-editor-layers">
+					<strong>findEditorLayers()</strong>
+					<div>Find the layers of selected items</div>
+				</TOCItem>
+				<TOCItem link="/docs/sdk/remap-editor-selection">
+					<strong>remapEditorSelection()</strong>
+					<div>Keep a selection on its layers after source edits</div>
+				</TOCItem>
 				<TOCItem link="/docs/sdk/get-editor-sequence-actions">
 					<strong>getEditorSequenceActions()</strong>
 					<div>Find out which actions a layer allows</div>
+				</TOCItem>
+				<TOCItem link="/docs/sdk/get-editor-sequence-split">
+					<strong>getEditorSequenceSplit()</strong>
+					<div>Check if and where a layer can be split at a frame</div>
 				</TOCItem>
 				<TOCItem link="/docs/sdk/get-editor-sequence-reorder-selection">
 					<strong>getEditorSequenceReorderSelection()</strong>

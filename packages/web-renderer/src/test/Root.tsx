@@ -172,6 +172,7 @@ import {
 	portraitCanvasFit,
 	reducedVideoCanvas,
 	layeredCanvasFit,
+	halfPixelCanvasFit,
 } from './fixtures/object-position';
 import {offlineRecovery} from './fixtures/offline-recovery';
 import {opacityInherited} from './fixtures/opacity-inherited';
@@ -195,6 +196,7 @@ import {pixelTransformOrigin} from './fixtures/pixel-transform-origin';
 import {positionedSvg} from './fixtures/positioned-svg';
 import {pr11215SvgFontRepro} from './fixtures/pr-11215-svg-font-repro';
 import {
+	clippedWalls,
 	preserve3dAxisAligned,
 	preserve3dRotated,
 	viewportZooms,
@@ -439,6 +441,7 @@ export const Root: React.FC = () => {
 			<Composition {...portraitCanvasFit} />
 			<Composition {...reducedVideoCanvas} />
 			<Composition {...layeredCanvasFit} />
+			<Composition {...halfPixelCanvasFit} />
 			<Composition {...replacedElementPixelated} />
 			<Composition {...replacedSamplerPixelated} />
 			<Composition {...replacedSamplerAuto} />
@@ -691,7 +694,7 @@ export const Root: React.FC = () => {
 				<Composition {...depthEdges} />
 				<Composition {...splitEdges} />
 				<Composition {...preserve3dRotated} />
-				{viewportZooms.map((scene) => (
+				{[...clippedWalls, ...viewportZooms].map((scene) => (
 					<Composition key={scene.id} {...scene} />
 				))}
 				<Composition {...issue7050Repro} />
