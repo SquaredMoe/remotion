@@ -3,7 +3,13 @@ import React from 'react';
 import {Composition, Folder} from 'remotion';
 import {accumulatedTransforms} from './fixtures/accumulated-transforms';
 import {ancestorSelector} from './fixtures/ancestor-selector';
-import {backdropFilter, colorBackdropCases} from './fixtures/backdrop-filter';
+import {
+	backdropFilter,
+	borderedBackdrop,
+	shadowedBackdrop,
+	backdropCaption,
+	colorBackdropCases,
+} from './fixtures/backdrop-filter';
 import {backfaceVisibilityMask} from './fixtures/backface-visibility-mask';
 import {backgroundBlendMode} from './fixtures/background-blend-mode';
 import {backgroundColor} from './fixtures/background-color';
@@ -40,7 +46,11 @@ import {borderRadiusPercentage} from './fixtures/border-radius-percentage';
 import {borderRadiusPill} from './fixtures/border-radius-pill';
 import {borderRadiusSimple} from './fixtures/border-radius-simple';
 import {boxShadow} from './fixtures/box-shadow';
-import {clipPathShapes, clipPathReferences} from './fixtures/clip-path';
+import {
+	mixedClipShapes,
+	clipPathShapes,
+	clipPathReferences,
+} from './fixtures/clip-path';
 import {clipPathCircle} from './fixtures/clip-path-circle';
 import {
 	clipPathDescendantFilter,
@@ -82,7 +92,12 @@ import {complexNestedSvg} from './fixtures/complex-nested-svg';
 import {deeplyNestedTransform} from './fixtures/deeply-nested-transform';
 import {depthEdges, splitEdges} from './fixtures/depth-edge-cases';
 import {displayNone} from './fixtures/display-none';
-import {filter} from './fixtures/filter';
+import {
+	filter,
+	filteredGroup,
+	cssFilterGrid,
+	nestedBlur,
+} from './fixtures/filter';
 import {
 	filterColorSpaceModes,
 	filterColorSpaceShadow,
@@ -91,6 +106,7 @@ import {filterContainingBlockReference} from './fixtures/filter-containing-block
 import {filterImage} from './fixtures/filter-image';
 import {flexContainer} from './fixtures/flex-container';
 import {flexPositionedScaled} from './fixtures/flex-positioned-scaled';
+import {generatedBoxes} from './fixtures/generated-boxes';
 import {gradientOrigin} from './fixtures/gradient-origin';
 import {gradientTransparentKeyword} from './fixtures/gradient-transparent-keyword';
 import {
@@ -164,7 +180,12 @@ import {
 	maskImageUrlMathSizeLiteral,
 } from './fixtures/mask-image-url-math-size';
 import {maskImageUrlPosition} from './fixtures/mask-image-url-position';
-import {maskImageUrlSizing} from './fixtures/mask-image-url-sizing';
+import {
+	maskImageUrlSizing,
+	rasterMaskTiles,
+	unclippedRasterMask,
+	mixedLuminanceMask,
+} from './fixtures/mask-image-url-sizing';
 import {mediaSourceLifetime} from './fixtures/media-source-lifetime';
 import {
 	mixBlendModeAllModes,
@@ -177,6 +198,7 @@ import {objectFit} from './fixtures/object-fit';
 import {
 	objectPosition,
 	objectPositionMath,
+	objectPositionPadded,
 	offsetCanvas,
 	portraitCanvasFit,
 	reducedVideoCanvas,
@@ -207,13 +229,22 @@ import {positionedSvg} from './fixtures/positioned-svg';
 import {pr11215SvgFontRepro} from './fixtures/pr-11215-svg-font-repro';
 import {
 	clippedWalls,
+	diagonalCrossings,
+	fadingCrossings,
+	perspectiveCrossings,
+	flatFaceCrossings,
+	flatOrthographicCrossings,
+	filteredFractionalCrossings,
+	fractionalCrossings,
 	orthographicFaces,
 	parallelFloors,
+	flattenedOpacityGroups,
 	preserve3dAxisAligned,
 	preserve3dRotated,
 	viewportZooms,
 } from './fixtures/preserve-3d';
 import {queuedFrameCapturePreview} from './fixtures/queued-frame-capture';
+import {rasterLayers} from './fixtures/raster-layers';
 import {replacedElementPixelated} from './fixtures/replaced-element-pixelated';
 import {
 	replacedSamplerPixelated,
@@ -295,6 +326,7 @@ import {
 	svgFilterBoundingBoxReference,
 	svgFilterFractionalReference,
 	svgFilterOffsetReference,
+	svgShadowGraphs,
 	svgFilterReviewReference,
 	svgFilterContainingBlockReference,
 } from './fixtures/svg-filter-reference';
@@ -460,6 +492,7 @@ export const Root: React.FC = () => {
 			<Composition {...backgroundImageRound} />
 			<Composition {...objectPosition} />
 			<Composition {...objectPositionMath} />
+			<Composition {...objectPositionPadded} />
 			<Composition {...offsetCanvas} />
 			<Composition {...portraitCanvasFit} />
 			<Composition {...reducedVideoCanvas} />
@@ -560,6 +593,9 @@ export const Root: React.FC = () => {
 			</Folder>
 			<Composition {...threeDTransformOpacity} />
 			<Folder name="BackdropColor">
+				<Composition {...borderedBackdrop} />
+				<Composition {...shadowedBackdrop} />
+				<Composition {...backdropCaption} />
 				{colorBackdropCases.map((scene) => (
 					<Composition
 						key={scene.mode}
@@ -607,6 +643,9 @@ export const Root: React.FC = () => {
 				<Composition {...mixBlendModeGroups} />
 				<Composition {...maskImageUrl} />
 				<Composition {...maskImageUrlSizing} />
+				<Composition {...rasterMaskTiles} />
+				<Composition {...unclippedRasterMask} />
+				<Composition {...mixedLuminanceMask} />
 				<Composition {...maskImageUrlMathSize} />
 				<Composition {...maskImageUrlMathSizeLiteral} />
 				<Composition {...maskMathExtendedOpaque} />
@@ -636,6 +675,7 @@ export const Root: React.FC = () => {
 				<Composition {...maskImageUrlCalcPosition} />
 				<Composition {...backfaceVisibilityMask} />
 				<Composition {...linearGradient} />
+				<Composition {...generatedBoxes} />
 				<Composition {...gradientTransparentKeyword} />
 				<Composition {...issue9736BackgroundPosition} />
 			</Folder>
@@ -646,6 +686,9 @@ export const Root: React.FC = () => {
 			<Composition {...boxShadow} />
 			<Folder name="Filter">
 				<Composition {...filter} />
+				<Composition {...filteredGroup} />
+				<Composition {...cssFilterGrid} />
+				<Composition {...nestedBlur} />
 				{filterColorSpaceModes.flatMap((mode) =>
 					[false, true].map((literal) => {
 						const composition = filterColorSpaceShadow(mode, literal);
@@ -658,6 +701,7 @@ export const Root: React.FC = () => {
 				<Composition {...svgFilterBoundingBoxReference} />
 				<Composition {...svgFilterFractionalReference} />
 				<Composition {...svgFilterOffsetReference} />
+				<Composition {...svgShadowGraphs} />
 				<Composition {...svgFilterReviewReference} />
 				<Composition {...svgFilterContainingBlockReference} />
 				<Composition {...filterContainingBlockReference} />
@@ -697,6 +741,7 @@ export const Root: React.FC = () => {
 				<Composition {...webkitTextFillColor} />
 				<Composition {...webkitTextStroke} />
 				<Composition {...gradientOrigin} />
+				<Composition {...rasterLayers} />
 				<Composition {...backgroundClipText} />
 				<Composition {...clippedCaption} />
 				<Composition {...backgroundClipText3dTransform} />
@@ -733,10 +778,18 @@ export const Root: React.FC = () => {
 				<Composition {...largePreserve3DContext} />
 				<Composition {...perspectiveHorizon} />
 				<Composition {...wideFlatPlane} />
+				<Composition {...flattenedOpacityGroups} />
 				<Composition {...preserve3dAxisAligned} />
 				<Composition {...depthEdges} />
 				<Composition {...splitEdges} />
 				<Composition {...preserve3dRotated} />
+				<Composition {...diagonalCrossings} />
+				<Composition {...fadingCrossings} />
+				<Composition {...perspectiveCrossings} />
+				<Composition {...flatFaceCrossings} />
+				<Composition {...flatOrthographicCrossings} />
+				<Composition {...fractionalCrossings} />
+				<Composition {...filteredFractionalCrossings} />
 				<Composition {...orthographicFaces} />
 				{[...clippedWalls, ...parallelFloors, ...viewportZooms].map((scene) => (
 					<Composition key={scene.id} {...scene} />
@@ -758,6 +811,7 @@ export const Root: React.FC = () => {
 			<Folder name="clip-path">
 				<Composition {...clipPathShapes} />
 				<Composition {...clipPathReferences} />
+				<Composition {...mixedClipShapes} />
 				<Composition {...clipPathPolygon} />
 				<Composition {...clipPathPolygonFillRules} />
 				<Composition {...clipPathPath} />

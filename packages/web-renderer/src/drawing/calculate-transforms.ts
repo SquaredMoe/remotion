@@ -3,6 +3,7 @@ import {
 	splitAtTopLevel,
 } from './background-image-rect';
 import {getSvgClipForPrecompositing} from './clip-path';
+import {hasGeneratedBoxes} from './generated-boxes';
 import {MAX_SCALE_FACTOR} from './get-pretransform-rect';
 import {
 	canApplyCssTransforms,
@@ -17,6 +18,7 @@ import {
 	type MaskImageInfo,
 	parseMaskImage,
 } from './mask-image';
+import {isWebKit} from './opacity';
 import {hasClippedOverflow} from './overflow-clip';
 import {parseTransformOrigin} from './parse-transform-origin';
 import {needsCjkFilterGroup} from './text/cjk';
@@ -27,9 +29,13 @@ import {needsCjkFilterGroup} from './text/cjk';
  * not to individual draw operations.
  */
 const filterRequiresPrecompositing = (filter: string): string | null => {
-	if (!filter || filter === 'none') {
+	if (!filter || filter === 'none' || filter === 'opacity(1)') {
 		return null;
 	}
+
+	// Without a canvas filter, replay CSS on the flattened group. The
+	// opacity(1) placeholder above keeps its containing block on the inner walk.
+	if (!('filter' in OffscreenCanvasRenderingContext2D.prototype)) return filter;
 
 	// Check for drop-shadow filter - this requires precompositing
 	// because the shadow should be based on the composite alpha of parent + children
@@ -291,12 +297,12 @@ const getInternalTransformOrigin = (transform: Transform) => {
 	const centerX = transform.boundingClientRect!.width / 2;
 	const centerY = transform.boundingClientRect!.height / 2;
 
-	const origin = parseTransformOrigin(transform.transformOrigin) ?? {
-		x: centerX,
-		y: centerY,
-	};
-
-	return origin;
+	const origin = parseTransformOrigin(transform.transformOrigin);
+	if (!origin) return {x: centerX, y: centerY};
+	// The box is measured in zoomed layout pixels, while CSSOM resolves the
+	// pivot in the element's own CSS pixels.
+	const zoom = transform.element.currentCSSZoom ?? 1;
+	return {x: origin.x * zoom, y: origin.y * zoom};
 };
 
 // CSSOM rounds resolved pixel values (100.0625px can become 100.062px).
@@ -325,12 +331,30 @@ const projectedPivot = (transform: Transform, rect: DOMRect) => {
 	};
 };
 
+// Convert a fresh CSS matrix into layout coordinates. Uniform zoom
+// scales distances and inversely scales the perspective coefficients,
+// leaving rotation and scale untouched.
+const inLayoutPixels = (matrix: DOMMatrix, zoom: number) => {
+	if (zoom === 1) return matrix;
+	matrix.e *= zoom;
+	matrix.f *= zoom;
+	if (!matrix.is2D) {
+		matrix.m43 *= zoom;
+		matrix.m14 /= zoom;
+		matrix.m24 /= zoom;
+		matrix.m34 /= zoom;
+	}
+
+	return matrix;
+};
+
 // The serialized matrix rounds rotation coefficients. Resolve translations
 // once the reference box is measured so we can keep the typed rotations.
 const resolveProjectedTransform = (
 	value: CSSTransformValue,
 	bounds: DOMRect,
 	fallback: DOMMatrix,
+	zoom: number,
 ) => {
 	const matrix = new DOMMatrix();
 	try {
@@ -342,11 +366,11 @@ const resolveProjectedTransform = (
 				matrix.translateSelf(
 					resolveLengthPercentage({
 						value: operation.x.toString(),
-						percentageBasis: bounds.width,
+						percentageBasis: bounds.width / zoom,
 					}),
 					resolveLengthPercentage({
 						value: operation.y.toString(),
-						percentageBasis: bounds.height,
+						percentageBasis: bounds.height / zoom,
 					}),
 					operation.z.to('px').value,
 				);
@@ -355,7 +379,7 @@ const resolveProjectedTransform = (
 			}
 		}
 
-		return normalizeTransform(matrix);
+		return inLayoutPixels(normalizeTransform(matrix), zoom);
 	} catch (error) {
 		if (error instanceof TypeError) return fallback;
 		throw error;
@@ -392,6 +416,25 @@ const getTranslation = (matrices: DOMMatrix[]) => {
 // land just below the 0.5px boundary and shift the entire text layer.
 export const snapTextOffset = (offset: number) =>
 	Math.round(Math.round(offset * 64) / 64);
+
+const getIndividualTranslation = (
+	translate: string | null,
+	width: number,
+	height: number,
+	zoom: number,
+) => {
+	const [tx, ty] = translate ? splitAtTopLevel(translate, ' ') : [];
+	const dx = tx
+		? resolveLengthPercentage({value: tx, percentageBasis: width / zoom})
+		: 0;
+	const dy = ty
+		? resolveLengthPercentage({
+				value: ty,
+				percentageBasis: height / zoom,
+			})
+		: 0;
+	return {dx: dx * zoom, dy: dy * zoom};
+};
 
 const composeTransforms = (
 	transforms: Transform[],
@@ -431,24 +474,19 @@ const composeTransforms = (
 				transform.unresolved,
 				reference,
 				operations[last],
+				transform.element.currentCSSZoom ?? 1,
 			);
 		}
 
 		if (snapLayers) {
 			// Individual translate is still present in getBoundingClientRect.
 			// Only the layout part of each offset is snapped.
-			const [tx, ty] = transform.translate
-				? splitAtTopLevel(transform.translate, ' ')
-				: [];
-			const dx = tx
-				? resolveLengthPercentage({value: tx, percentageBasis: reference.width})
-				: 0;
-			const dy = ty
-				? resolveLengthPercentage({
-						value: ty,
-						percentageBasis: reference.height,
-					})
-				: 0;
+			const {dx, dy} = getIndividualTranslation(
+				transform.translate,
+				reference.width,
+				reference.height,
+				transform.translate ? (transform.element.currentCSSZoom ?? 1) : 1,
+			);
 			// Individual translations are already in the measured bounds. Carry
 			// them through translation-only wrappers until the next snapped layer.
 			pendingX += dx;
@@ -516,6 +554,22 @@ export const getIndividualTranslateZ = (translate: string) => {
 	const parts = splitAtTopLevel(translate.trim(), ' ');
 	return parts.length === 3 ? parseFloat(parts[2]) || 0 : 0;
 };
+
+// A generated child may be the only source of depth. WebKit's native
+// capture flattens this case, so retain its existing host projection.
+const hasGeneratedDepth = (element: Element, style: CSSStyleDeclaration) =>
+	preserves3d(element, style) &&
+	hasGeneratedBoxes(element) &&
+	!isWebKit(navigator.userAgent) &&
+	['::before', '::after'].some((selector) => {
+		const pseudo = getComputedStyle(element, selector);
+		return (
+			pseudo.content === '""' &&
+			pseudo.display !== 'none' &&
+			(getIndividualTranslateZ(pseudo.translate) !== 0 ||
+				(pseudo.transform !== 'none' && !makeDOMMatrix(pseudo.transform).is2D))
+		);
+	});
 
 // Scroll displacement is already in the measured bounds. Snapping it as
 // layout would make a continuously scrolled plane jump between CSS pixels.
@@ -754,7 +808,8 @@ export const calculateTransforms = ({
 				// Apply the filter once to the whole stack, even on a leaf element.
 				(computedStyle.filter !== 'none' &&
 					computedStyle.filter !== 'opacity(1)' &&
-					getLinearLayers(computedStyle) !== null) ||
+					(getLinearLayers(computedStyle) !== null ||
+						hasGeneratedBoxes(element))) ||
 				// Clip the children before filtering so the blur halo can extend
 				// beyond the overflow edge.
 				(computedStyle.filter.includes('blur(') &&
@@ -811,7 +866,9 @@ export const calculateTransforms = ({
 					element: parent,
 				}) &&
 				transformStyle.perspective !== 'none' &&
-				transforms.some((t) => t.matrices.some((matrix) => !matrix.is2D))
+				(transforms.some((t) => t.matrices.some((matrix) => !matrix.is2D)) ||
+					(elementComputedStyle &&
+						hasGeneratedDepth(element, elementComputedStyle)))
 			) {
 				transforms.push({
 					element: parent,
@@ -822,7 +879,10 @@ export const calculateTransforms = ({
 					transformOrigin: transformStyle.perspectiveOrigin,
 					boundingClientRect: null,
 					matrices: [
-						makeDOMMatrix(`perspective(${transformStyle.perspective})`),
+						inLayoutPixels(
+							makeDOMMatrix(`perspective(${transformStyle.perspective})`),
+							parent.currentCSSZoom ?? 1,
+						),
 					],
 				});
 			}
@@ -898,7 +958,13 @@ export const calculateTransforms = ({
 			// 4. Motion path
 			// 5. CSS "transform"
 			if (hasApplicableTransformCssValue && translateZ !== 0) {
-				additionalMatrices.push(new DOMMatrix().translate(0, 0, translateZ));
+				additionalMatrices.push(
+					new DOMMatrix().translate(
+						0,
+						0,
+						translateZ * (parent.currentCSSZoom ?? 1),
+					),
+				);
 			}
 
 			if (
@@ -925,7 +991,9 @@ export const calculateTransforms = ({
 				additionalMatrices.push(motion);
 			}
 
-			additionalMatrices.push(matrix);
+			additionalMatrices.push(
+				toParse ? inLayoutPixels(matrix, parent.currentCSSZoom ?? 1) : matrix,
+			);
 
 			// An identity transform still creates a containing block. Keep it
 			// in the transform chain without activating [style] selectors.
@@ -1113,6 +1181,26 @@ export const calculateTransforms = ({
 	return {
 		dimensions,
 		canSnapText,
+		getVerticalTextTranslation: () => {
+			const [layer] = transforms;
+			if (
+				transforms.length !== 1 ||
+				!layer ||
+				(!hasCssTransform && !layer.translate) ||
+				hasMotionPath ||
+				!getTranslation(layer.matrices) ||
+				!layer.boundingClientRect
+			)
+				return null;
+			const {width, height} = layer.boundingClientRect;
+			const inset = layer.insets;
+			return getIndividualTranslation(
+				layer.translate,
+				inset ? Math.max(0, width - inset.left - inset.right) : width,
+				inset ? Math.max(0, height - inset.top - inset.bottom) : height,
+				layer.element.currentCSSZoom ?? 1,
+			);
+		},
 		getTextAncestorY: () => {
 			if (!transforms.some((t) => t.element !== element && t.translate))
 				return 0;

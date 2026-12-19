@@ -1,9 +1,18 @@
 import '../symbol-dispose';
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
 import {server} from 'vitest/browser';
+import {hasHardImageEdges} from '../drawing/has-hard-image-edges';
 import {renderStillOnWeb} from '../render-still-on-web';
 import {
+	expectExactPixels,
+	expectNativePixels,
+	makeNativeGrid,
+} from './expect-native-pixels';
+import {
 	backdropFilter,
+	borderedBackdrop,
+	shadowedBackdrop,
+	backdropCaption,
 	backdropFilterCases,
 	colorBackdropCases,
 	roundedBackdropCases,
@@ -14,75 +23,159 @@ import {
 	compareNativePixels,
 	countNativePixels,
 } from './native-reference';
+import {testCompositions} from './utils';
 
-for (const scene of [
+const scenes = [
 	...backdropFilterCases,
 	...roundedBackdropCases,
 	...colorBackdropCases,
-]) {
-	for (const frame of [0, 1]) {
-		test.runIf(server.browser === 'chromium')(
-			`matches native ${scene.mode} backdrop filtering at frame ${frame}`,
-			async () => {
-				expect(
-					CSS.supports('backdrop-filter', scene.filter) ||
-						CSS.supports('-webkit-backdrop-filter', scene.filter),
-				).toBe(true);
-				const composition = backdropFilter({scene, enabled: true});
-				const reference = await captureNativeReference(composition, frame, {
-					omitBackground: false,
-				});
-				const control = await captureNativeReference(
-					backdropFilter({scene, enabled: false}),
-					frame,
-					{omitBackground: false},
-				);
-				const actual = await (
-					await renderStillOnWeb({
-						composition,
-						frame,
-						inputProps: {},
-						licenseKey: 'free-license',
-						allowHtmlInCanvas: false,
-					})
-				).blob({format: 'png'});
-				const differentFromControl = await countNativePixels(
-					control,
-					reference,
-				);
-				const comparison = await compareNativePixels(reference, actual);
-				if (scene.mode === 'visibility' && frame === 0) {
-					expect(differentFromControl.mismatchedPixels).toBe(0);
-				} else {
-					expect(differentFromControl.mismatchedPixels).toBeGreaterThan(0);
+];
+
+test.runIf(server.browser === 'chromium').for([
+	{card: true, name: 'backdrop filters on cards and inside a filtered parent'},
+	{
+		card: false,
+		name: 'backdrop blurs, color filters and chains on crossed bars',
+	},
+])('matches $name', async ({card}) => {
+	const cases = scenes
+		.filter((scene) => scene.mode.startsWith('card') === card)
+		.flatMap((scene) => {
+			expect(CSS.supports('backdrop-filter', scene.filter)).toBe(true);
+			const composition = backdropFilter({scene, enabled: true});
+			// The panel on the crossed bars ends at (148, 102).
+			const viewport = card
+				? composition
+				: {...composition, width: 150, height: 104};
+			return (scene.mode === 'visibility' ? [0, 1] : [0]).map((frame) => ({
+				composition: viewport,
+				frame,
+			}));
+		});
+	await expectNativePixels({
+		columns: card ? 3 : 5,
+		cases: card ? [...cases, {composition: filteredParent, frame: 0}] : cases,
+	});
+});
+
+test.runIf(server.browser === 'chromium')(
+	'paints uniform solid borders over rounded backdrop filters',
+	async () => {
+		await testCompositions({
+			testId: 'rounded-backdrop-borders',
+			scale: null,
+			columns: 4,
+			cases: Array.from(
+				{length: borderedBackdrop.durationInFrames},
+				(_, frame) => ({composition: borderedBackdrop, frame}),
+			),
+		});
+	},
+);
+
+test.runIf(server.browser === 'chromium')(
+	'keeps both blur and brightness when a backdrop exceeds the texture limit',
+	async () => {
+		const render = async (mode: 'crossBlurNormal' | 'crossBlurLarge') => {
+			const scene = colorBackdropCases.find((c) => c.mode === mode)!;
+			return (
+				await renderStillOnWeb({
+					composition: backdropFilter({scene, enabled: true}),
+					frame: 0,
+					inputProps: {},
+					licenseKey: 'free-license',
+					allowHtmlInCanvas: false,
+				})
+			).blob({format: 'png'});
+		};
+
+		const blur = await render('crossBlurNormal');
+		const {getContext} = OffscreenCanvas.prototype;
+		const disabled = vi
+			.spyOn(OffscreenCanvas.prototype, 'getContext')
+			.mockImplementation(function (
+				this: OffscreenCanvas,
+				...args: Parameters<typeof getContext>
+			) {
+				if (String(args[0]) === 'webgl') return null;
+				return getContext.apply(this, args);
+			});
+		let expected: Blob;
+		try {
+			expected = await render('crossBlurLarge');
+		} finally {
+			disabled.mockRestore();
+		}
+
+		expect(
+			(await countNativePixels(blur, expected)).mismatchedPixels,
+		).toBeGreaterThan(0);
+		const {getParameter} = WebGLRenderingContext.prototype;
+		let limited = false;
+		const limit = vi
+			.spyOn(WebGLRenderingContext.prototype, 'getParameter')
+			.mockImplementation(function (this: WebGLRenderingContext, key: number) {
+				if (key === this.MAX_TEXTURE_SIZE) {
+					limited = true;
+					return 16;
 				}
 
-				expect(comparison.mismatchedPixels).toBe(0);
-			},
-		);
-	}
-}
+				return getParameter.call(this, key);
+			});
+		try {
+			const actual = await render('crossBlurLarge');
+			expect(limited).toBe(!hasHardImageEdges());
+			expect(
+				(await compareNativePixels(expected, actual)).mismatchedPixels,
+			).toBe(0);
+		} finally {
+			limit.mockRestore();
+		}
+	},
+);
 
-// An otherwise empty filtered parent establishes a backdrop root. The
-// panel cannot sample the stripes outside it or apply brightness to them.
 test.runIf(server.browser === 'chromium')(
-	'keeps the backdrop inside a filtered parent',
+	'paints shadows on rounded backdrop filters',
 	async () => {
-		const composition = filteredParent;
-		const reference = await captureNativeReference(composition, 0, {
-			omitBackground: false,
+		await expectNativePixels({
+			columns: 4,
+			cases: Array.from(
+				{length: shadowedBackdrop.durationInFrames},
+				(_, frame) => ({
+					// Preserve the radius and shadow margins in a smaller reference grid.
+					composition: {...shadowedBackdrop, width: 96, height: 80},
+					frame,
+				}),
+			),
 		});
-		const actual = await (
-			await renderStillOnWeb({
-				composition,
-				frame: 0,
-				inputProps: {},
-				licenseKey: 'free-license',
-				allowHtmlInCanvas: false,
-			})
-		).blob({format: 'png'});
-		expect(
-			(await compareNativePixels(reference, actual)).mismatchedPixels,
-		).toBe(0);
+	},
+);
+
+test.runIf(server.browser === 'chromium')(
+	'preserves overflowing captions and text over transparent backdrops',
+	async () => {
+		const composition = makeNativeGrid(
+			{
+				columns: 3,
+				cases: [0, 1, 2].map((frame) => ({
+					composition: backdropCaption,
+					frame,
+				})),
+			},
+			'transparent',
+		);
+		const reference = await captureNativeReference(composition, 0);
+		const actual = await renderStillOnWeb({
+			composition,
+			frame: 0,
+			licenseKey: 'free-license',
+			inputProps: {},
+			allowHtmlInCanvas: false,
+		});
+		await expectExactPixels(
+			composition,
+			reference,
+			await actual.blob({format: 'png'}),
+		);
 	},
 );

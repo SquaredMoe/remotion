@@ -11,9 +11,14 @@ import {
 import {drawBackground} from './draw-background';
 import {drawBorder} from './draw-border';
 import {drawBorderRadius} from './draw-box-shadow';
-import {drawOutline} from './draw-outline';
+import {
+	drawOutline,
+	parseOutlineWidth,
+	parseOutlineOffset,
+} from './draw-outline';
 import type {DrawFn} from './drawn-fn';
 import {setFilter} from './filter';
+import {drawGeneratedBoxes, hasGeneratedBoxes} from './generated-boxes';
 import {getLinearLayers} from './linear-layers';
 import {setOverflow} from './overflow';
 import {canRoundBackdrop} from './round-backdrop';
@@ -74,6 +79,8 @@ export const drawElement = async ({
 	scale: number;
 	hidden?: boolean;
 }) => {
+	// A pseudo-element may explicitly restore visibility on a hidden host.
+	const decorated = hasGeneratedBoxes(element);
 	if (shadowBox) {
 		if (!hidden) {
 			const restore = clipBox(context, element, internalState);
@@ -84,8 +91,9 @@ export const drawElement = async ({
 			}
 		}
 
-		// Continue through the transform and overflow clip for text and children.
-		if (!element.hasChildNodes()) return {cleanupAfterChildren: null};
+		// Continue through the transform and overflow clip for generated boxes, text and children.
+		if (!decorated && !element.hasChildNodes())
+			return {cleanupAfterChildren: null};
 	}
 
 	let blurred = false;
@@ -101,12 +109,14 @@ export const drawElement = async ({
 	const radius = parseFloat(computedStyle.borderRadius) * scale;
 	if (
 		!hidden &&
-		(colorFilter || backdropFilter?.startsWith('blur(')) &&
+		(colorFilter ||
+			backdropFilter?.startsWith('blur(') ||
+			(chromiumBackdrop && backdropFilter.includes('blur('))) &&
 		context.filter === 'none' &&
 		computedStyle.opacity === '1' &&
 		computedStyle.clipPath === 'none' &&
 		(computedStyle.borderRadius === '0px' ||
-			(chromiumBackdrop && canRoundBackdrop(computedStyle, radius))) &&
+			(chromiumBackdrop && canRoundBackdrop(computedStyle, radius, scale))) &&
 		computedStyle.filter === 'none' &&
 		computedStyle.mixBlendMode === 'normal' &&
 		totalMatrix.is2D &&
@@ -119,6 +129,7 @@ export const drawElement = async ({
 	) {
 		const drawBackdrop = colorFilter ? drawBackdropColor : drawBackdropBlur;
 		blurred = await drawBackdrop({
+			colorState: chromiumBackdrop ? internalState : null,
 			paintCaption:
 				drawContent &&
 				scale === 1 &&
@@ -135,6 +146,7 @@ export const drawElement = async ({
 									computedStyle,
 									dimensions: rect,
 									contextToDraw: ctx,
+									snapLayoutBox: null,
 									backdrop: {
 										left: rect.x + totalMatrix.e,
 										top: rect.y + totalMatrix.f,
@@ -144,6 +156,17 @@ export const drawElement = async ({
 					: null,
 			radius,
 			tint: computedStyle.backgroundColor,
+			shadow:
+				radius > 0 && computedStyle.boxShadow !== 'none'
+					? computedStyle.boxShadow.replace(
+							/(-?[\d.]+)px/g,
+							(_, size) => Number(size) * scale + 'px',
+						)
+					: null,
+			border:
+				radius > 0 && computedStyle.borderWidth !== '0px'
+					? `${parseFloat(computedStyle.borderWidth) * scale}px solid ${computedStyle.borderColor}`
+					: null,
 			context,
 			ownerDocument: element.ownerDocument,
 			filter: computedStyle.backdropFilter,
@@ -177,8 +200,10 @@ export const drawElement = async ({
 
 	// Canvas clips snap rectangular edges to pixels. For a plain color
 	// fill, draw the intersection directly to retain fractional coverage.
+	// An inset must clip the generated paint as well as the background.
 	let fillRect: DOMRect | null = null;
 	if (
+		!decorated &&
 		computedStyle.clipPath.startsWith('inset(') &&
 		!computedStyle.clipPath.includes('round') &&
 		element instanceof HTMLDivElement &&
@@ -230,14 +255,15 @@ export const drawElement = async ({
 			corners: borderRadius,
 		}));
 	if (!hidden && !paintedRoundedFill && !shadowBox) {
-		// Draw box shadow before border radius clip and background
-		drawBorderRadius({
-			ctx: context,
-			computedStyle,
-			rect,
-			borderRadius,
-			inset: false,
-		});
+		// Rounded backdrops already include the shadow on their foreground layer.
+		if (!blurred || radius === 0)
+			drawBorderRadius({
+				ctx: context,
+				computedStyle,
+				rect,
+				borderRadius,
+				inset: false,
+			});
 		const layers = getLinearLayers(computedStyle);
 		const last = (layers?.length ?? 1) - 1;
 		let finishBorderRadius = () => {};
@@ -277,7 +303,10 @@ export const drawElement = async ({
 			if (i > 0) finishBorderRadius();
 		}
 
-		if (computedStyle.boxShadow.includes('inset')) {
+		if (
+			(!blurred || radius === 0) &&
+			computedStyle.boxShadow.includes('inset')
+		) {
 			finishBorderRadius();
 
 			drawBorderRadius({
@@ -303,24 +332,19 @@ export const drawElement = async ({
 			computedStyle,
 			contextToDraw: context,
 			backdrop: null,
+			snapLayoutBox: hasCssTransform ? null : snapGradientBox,
 		});
 
 		finishBorderRadius();
 
-		drawBorder({
-			ctx: context,
-			rect,
-			borderRadius,
-			computedStyle,
-		});
-
-		// Drawing outline ignores overflow: hidden, finishing it and starting a new one for the outline
-		drawOutline({
-			ctx: context,
-			rect,
-			borderRadius,
-			computedStyle,
-		});
+		if (!blurred || radius === 0)
+			drawBorder({
+				element,
+				ctx: context,
+				rect,
+				borderRadius,
+				computedStyle,
+			});
 	} else if (element instanceof SVGSVGElement) {
 		// A hidden root suppresses its own box paint, but <use> can resolve
 		// visibility differently in each instance. Let the SVG paint its contents.
@@ -337,8 +361,60 @@ export const drawElement = async ({
 			computedStyle,
 			contextToDraw: context,
 			backdrop: null,
+			snapLayoutBox: hasCssTransform ? null : snapGradientBox,
 		});
 		finishRadius();
+	}
+
+	const drawBoxOutline =
+		!hidden &&
+		!paintedRoundedFill &&
+		!shadowBox &&
+		computedStyle.outlineStyle !== 'none';
+	let paintedInset = false;
+	if (decorated && element instanceof HTMLDivElement) {
+		paintedInset =
+			(await drawGeneratedBoxes({
+				paintInsetOutline:
+					drawBoxOutline && parseOutlineOffset(computedStyle.outlineOffset) < 0,
+				generatedOpacity: internalState.generatedOpacity,
+				projectedFill: internalState.projectedFill,
+				parentRect,
+				hostMatrix: internalState.generatedHostMatrix ?? totalMatrix,
+				element,
+				context,
+				style: computedStyle,
+				rect,
+				scale,
+			})) === true;
+	}
+
+	if (drawBoxOutline) {
+		const outline = () =>
+			drawOutline({ctx: context, rect, borderRadius, computedStyle});
+		if (!paintedInset) outline();
+		else {
+			// The replica ends at the border box. Paint only the portion of
+			// a partially inset outline that extends outside that box.
+			const width = parseOutlineWidth(computedStyle.outlineWidth);
+			if (width + parseOutlineOffset(computedStyle.outlineOffset) > 0) {
+				const exterior = new Path2D();
+				exterior.rect(
+					rect.left - width,
+					rect.top - width,
+					rect.width + 2 * width,
+					rect.height + 2 * width,
+				);
+				exterior.rect(rect.left, rect.top, rect.width, rect.height);
+				context.save();
+				try {
+					context.clip(exterior, 'evenodd');
+					outline();
+				} finally {
+					context.restore();
+				}
+			}
+		}
 	}
 
 	restoreBoxClip?.();
@@ -365,6 +441,7 @@ export const drawElement = async ({
 			computedStyle,
 			contextToDraw: context,
 			backdrop: null,
+			snapLayoutBox: hasCssTransform ? null : snapGradientBox,
 		});
 	}
 
